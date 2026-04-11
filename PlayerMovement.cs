@@ -5,6 +5,12 @@ public class PlayerMovement : MonoBehaviour
 {
     public PlayerInputSource input;
 
+    [Header("SFX")]
+    public bool playMovementSfx = true;
+    public AudioSource movementAudioSource;
+    public AudioClip jumpClip;
+    public AudioClip landClip;
+
     [Header("Move")]
     public float maxSpeed = 6f;
     public float groundAccel = 40f;
@@ -56,6 +62,7 @@ public class PlayerMovement : MonoBehaviour
         rb.linearDamping = 0f;
         rb.angularDamping = 0f;
 
+        if (!movementAudioSource) movementAudioSource = GetComponent<AudioSource>();
         if (!animator) animator = GetComponentInChildren<Animator>();
         if (!spriteRenderer) spriteRenderer = GetComponentInChildren<SpriteRenderer>();
         if (input == null)
@@ -96,6 +103,9 @@ public class PlayerMovement : MonoBehaviour
             coyoteTimer = 0f;
 
             if (animator) animator.SetTrigger(HashJump);
+
+            if (playMovementSfx && movementAudioSource && jumpClip)
+                movementAudioSource.PlayOneShot(jumpClip);
         }
 
         // 수평 이동(지상/공중 동일 규칙)
@@ -121,7 +131,12 @@ public class PlayerMovement : MonoBehaviour
             animator.SetFloat(HashVSpeed, rb.linearVelocity.y);
 
             if (!wasGrounded && grounded && prevYVel < landTriggerMinFallSpeed)
+            {
                 animator.SetTrigger(HashLand);
+
+                if (playMovementSfx && movementAudioSource && landClip)
+                    movementAudioSource.PlayOneShot(landClip);
+            }
         }
 
         if (spriteRenderer && Mathf.Abs(inputX) > 0.01f)

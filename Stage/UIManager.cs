@@ -1,4 +1,3 @@
-using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -20,157 +19,200 @@ public class UIManager : MonoBehaviour
     public Button menuButton;
     public Button nextStageButton;
 
-    [Header("Behavior")]
-    [Tooltip("결과창이 열릴 때 게임을 일시정지할지 여부")]
-    public bool pauseOnResults = true;
+    [Header("Result Stars")]
+    public Image resultStar1;
+    public Image resultStar2;
+    public Image resultStar3;
+    public Sprite emptyStarSprite;
+    public Sprite filledStarSprite;
 
-    // 내부에 저장해 두었다가 버튼 클릭 시 실행
-    Action _onRetry;
-    Action _onMenu;
+    [Header("Pause Info")]
+    public TextMeshProUGUI pauseInfoText;
+
+    [Header("Scene Settings")]
+    public string mainMenuSceneName = "MainMenu";
 
     void Awake()
     {
-        if (Instance != null) { Destroy(gameObject); return; }
+        if (Instance != null)
+        {
+            Destroy(gameObject);
+            return;
+        }
+
         Instance = this;
         DontDestroyOnLoad(gameObject);
 
-        // 최초 비활성
-        if (resultsPanel) resultsPanel.SetActive(false);
-        if (pausePanel) pausePanel.SetActive(false);
+        SceneManager.sceneLoaded += OnSceneLoaded;
+        HideAllPanels();
+    }
 
-        // 안전하게 리스너 초기화
+    void OnDestroy()
+    {
+        if (Instance == this)
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+    }
+
+    void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        HideAllPanels();
+
+        if (hudPanel)
+            hudPanel.SetActive(scene.name != mainMenuSceneName);
+
+        Time.timeScale = 1f;
+    }
+
+    void HideAllPanels()
+    {
+        if (pausePanel) pausePanel.SetActive(false);
+        if (resultsPanel) resultsPanel.SetActive(false);
+    }
+
+    // =========================
+    // Pause
+    // =========================
+    public void RefreshPauseInfo()
+    {
+        if (!pauseInfoText) return;
+
+        var stageSettings = FindFirstObjectByType<StageClearSettings>();
+        if (!stageSettings)
+        {
+            pauseInfoText.text = "";
+            return;
+        }
+
+        pauseInfoText.text =
+            $"{stageSettings.displayName}\n" +
+            $"별 획득 조건\n" +
+            $"스테이지 클리어\n" +
+            $"{stageSettings.timeStarSeconds:0.0}초 이내 클리어\n" +
+            $"분할 {stageSettings.splitStarMax}회 이하로 클리어";
+    }
+
+    // =========================
+    // Results
+    // =========================
+    public void ShowResults(ResultData data)
+    {
+        if (!resultsPanel || data == null) return;
+
+        if (pausePanel) pausePanel.SetActive(false);
+        if (hudPanel) hudPanel.SetActive(false);
+
+        if (resultsTitle)
+            resultsTitle.text = string.IsNullOrEmpty(data.title) ? "STAGE CLEAR!" : data.title;
+
+        if (resultsBody)
+        {
+            resultsBody.text =
+                $"RUN TIME : {data.currentRunTime:0.00}s\n" +
+                $"SPLITS : {data.splits}";
+        }
+
+        SetResultStars(data.starCount);
+
         if (retryButton)
         {
             retryButton.onClick.RemoveAllListeners();
-            retryButton.onClick.AddListener(() =>
-            {
-                HideResults();
-                _onRetry?.Invoke();
-            });
+            retryButton.onClick.AddListener(DefaultRetryAction);
         }
 
         if (menuButton)
         {
             menuButton.onClick.RemoveAllListeners();
-            menuButton.onClick.AddListener(() =>
-            {
-                HideResults();
-                _onMenu?.Invoke();
-            });
-        }
-    }
-
-    public void LoadNextStage_Simple()
-    {
-        if (RunManager.Instance == null) return;
-
-        string cur = RunManager.Instance.stageSceneName;
-        if (string.IsNullOrEmpty(cur)) return;
-
-        // 맨 뒤 숫자를 추출
-        // 예: "StageScene_3" → prefix="StageScene_", num=3
-        int underscore = cur.LastIndexOf('_');
-        if (underscore < 0 || underscore >= cur.Length - 1) return;
-
-        string prefix = cur.Substring(0, underscore + 1);
-        string numStr = cur.Substring(underscore + 1);
-
-        if (!int.TryParse(numStr, out int num)) return;
-
-        int nextNum = num + 1;
-        string nextScene = prefix + nextNum;
-
-        RunManager.Instance.stageSceneName = nextScene;
-
-        Time.timeScale = 1f; // 결과창에서 멈춰있다면 풀어주기
-        SceneManager.LoadScene(nextScene);
-
-        HideResults();
-        DefaultRetryAction();
-    }
-
-    public void ShowPause(bool on)
-    {
-        if (pausePanel) pausePanel.SetActive(on);
-        Time.timeScale = on ? 0f : 1f;
-    }
-
-    public void ShowResults(ResultData data, Action onRetry = null, Action onMenu = null)
-    {
-        if (!resultsPanel) return;
-
-        bool on = (data != null);
-        if (!on)
-        {
-            HideResults();
-            return;
+            menuButton.onClick.AddListener(DefaultMenuAction);
         }
 
-        // 다른 패널은 내려두고 결과만 노출
-        if (pausePanel) pausePanel.SetActive(false);
-
-        // 텍스트 구성
-        if (resultsTitle) resultsTitle.text = string.IsNullOrEmpty(data.title)
-            ? $"Stage {data.stageName} Clear!"
-            : data.title;
-
-        if (resultsBody)
+        if (nextStageButton)
         {
-            var rm = RunManager.Instance;
-            string timeLeft = (data.totalTimeLeft > 0 ? data.totalTimeLeft : (rm ? rm.remainingTime : 0f)).ToString("0.00");
-            resultsBody.text =
-                $"Stage : {data.stageName}\n" +
-                $"Total Time Left : {timeLeft}s\n" +
-                $"Splits : {data.splits}\n" +
-                (data.currentRunTime > 0 ? $"Your Run Time : {data.currentRunTime:0.00}s\n" : "") +
-                (string.IsNullOrEmpty(data.extra) ? "" : data.extra);
+            nextStageButton.onClick.RemoveAllListeners();
+            nextStageButton.onClick.AddListener(LoadNextStage_Simple);
         }
 
         resultsPanel.SetActive(true);
-        if (pauseOnResults) Time.timeScale = 0f;
+        Time.timeScale = 0f;
     }
 
     public void HideResults()
     {
-        if (resultsPanel) resultsPanel.SetActive(false);
-        // 결과창 닫으면 시간 흐름 재개
-        if (pauseOnResults) Time.timeScale = 1f;
+        if (resultsPanel)
+            resultsPanel.SetActive(false);
 
-        _onRetry = null;
-        _onMenu = null;
+        if (hudPanel && SceneManager.GetActiveScene().name != mainMenuSceneName)
+            hudPanel.SetActive(true);
+
+        Time.timeScale = 1f;
     }
 
-    // ===== 기본 버튼 동작 =====
+    void SetResultStars(int starCount)
+    {
+        SetStarImage(resultStar1, starCount >= 1);
+        SetStarImage(resultStar2, starCount >= 2);
+        SetStarImage(resultStar3, starCount >= 3);
+    }
 
+    void SetStarImage(Image img, bool filled)
+    {
+        if (!img) return;
+        if (!filledStarSprite || !emptyStarSprite) return;
+
+        img.sprite = filled ? filledStarSprite : emptyStarSprite;
+    }
+
+    // =========================
+    // Button Actions
+    // =========================
     public void DefaultRetryAction()
     {
-        hudPanel.SetActive(true);
-        // “완전 재시작(기록/시간 리셋)” 기본 제공
+        HideResults();
+
         if (RunManager.Instance)
             RunManager.Instance.RestartWholeRun();
         else
             SceneManager.LoadScene(SceneManager.GetActiveScene().name);
-        pausePanel.SetActive(false);
-        HideResults();
     }
-
-    [Tooltip("메인 메뉴 씬 이름(빌드 세팅 내 등록 필요)")]
-    public string mainMenuSceneName = "MainMenu";
 
     public void DefaultMenuAction()
     {
-        if (!string.IsNullOrEmpty(mainMenuSceneName))
+        HideResults();
+        SceneManager.LoadScene(mainMenuSceneName);
+    }
+
+    public void LoadNextStage_Simple()
+    {
+        string nextScene = GetNextStageSceneName();
+        if (string.IsNullOrEmpty(nextScene)) return;
+        if (!Application.CanStreamedLevelBeLoaded(nextScene)) return;
+
+        HideResults();
+
+        if (RunManager.Instance)
         {
-            Time.timeScale = 1f;
-            hudPanel.SetActive(false);
-            SceneManager.LoadScene(mainMenuSceneName);
+            RunManager.Instance.stageSceneName = nextScene;
+            RunManager.Instance.RestartWholeRun();
         }
-        else
-        {
-            // 메뉴 씬 이름이 비어 있으면 현재 씬을 그냥 새로고침
-            Time.timeScale = 1f;
-            SceneManager.LoadScene(0);
-        }
+
+        SceneManager.LoadScene(nextScene);
+    }
+
+    string GetNextStageSceneName()
+    {
+        if (RunManager.Instance == null) return null;
+
+        string cur = RunManager.Instance.stageSceneName;
+        if (string.IsNullOrEmpty(cur)) return null;
+
+        int underscore = cur.LastIndexOf('_');
+        if (underscore < 0 || underscore >= cur.Length - 1) return null;
+
+        string prefix = cur.Substring(0, underscore + 1);
+        string numStr = cur.Substring(underscore + 1);
+
+        if (!int.TryParse(numStr, out int num)) return null;
+
+        return prefix + (num + 1);
     }
 }
 
@@ -178,8 +220,7 @@ public class ResultData
 {
     public string title;
     public string stageName;
-    public float totalTimeLeft;
     public int splits;
     public float currentRunTime;
-    public string extra;
+    public int starCount;
 }

@@ -1,4 +1,3 @@
-// RunManager.cs
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -8,10 +7,8 @@ public class RunManager : MonoBehaviour
     public static RunManager Instance { get; private set; }
 
     [Header("Stage")]
-    public string stageSceneName;        // 현재 스테이지 씬 이름
+    public string stageSceneName;
     public Transform spawnPointPrefab;
-    public float stageTotalTime = 90f;
-    public float remainingTime;
 
     [Header("Ghost / Player")]
     public GameObject playerPrefab;
@@ -23,10 +20,11 @@ public class RunManager : MonoBehaviour
     bool _sceneReloading;
     public int totalDeaths;
 
-    // 메뉴/로비로 인식할 씬들 (필요에 맞게 추가)
     [Header("Scene Names")]
-    public List<string> menuScenes = new() {"MainMenu"};
-    public string stageNamePrefix = "Stage Scene_"; // 스테이지 판별용 네이밍 규칙
+    public List<string> menuScenes = new() { "MainMenu" };
+    public string stageNamePrefix = "StageScene_";
+
+    public float currentRunElapsed;
 
     void Awake()
     {
@@ -37,14 +35,11 @@ public class RunManager : MonoBehaviour
         if (string.IsNullOrEmpty(stageSceneName))
             stageSceneName = SceneManager.GetActiveScene().name;
 
-        remainingTime = stageTotalTime;
-
         SceneManager.sceneLoaded += OnSceneLoaded;
     }
 
     void OnDestroy()
     {
-        // 중복 구독 방지
         SceneManager.sceneLoaded -= OnSceneLoaded;
     }
 
@@ -55,32 +50,34 @@ public class RunManager : MonoBehaviour
 
         if (currentRecorder != null && !_sceneReloading && IsStageScene(SceneManager.GetActiveScene()))
         {
-            remainingTime -= Time.deltaTime;
-            if (remainingTime <= 0f)
-            {
-                remainingTime = 0f;
-
-                RestartWholeRun();                
-            }
+            currentRunElapsed += Time.deltaTime;
         }
     }
 
-    // === 외부에서 메뉴로 나갈 때 호출하고 싶으면 이걸 써도 됨 ===
+    public float GetCurrentRunnerElapsed()
+    {
+        return currentRunElapsed;
+    }
+
+    public int GetCurrentSplitCount()
+    {
+        return recordings.Count;
+    }
+
     public void ResetForMenu()
     {
-        // 스테이지 진행 관련 상태 초기화
         recordings.Clear();
         currentRecorder = null;
         totalDeaths = 0;
         _sceneReloading = false;
-        remainingTime = stageTotalTime;
+        currentRunElapsed = 0f;
     }
 
     public void RestartWholeRun()
     {
         recordings.Clear();
-        remainingTime = stageTotalTime;
         currentRecorder = null;
+        currentRunElapsed = 0f;
         _sceneReloading = true;
         SceneManager.LoadScene(stageSceneName);
     }
@@ -88,30 +85,10 @@ public class RunManager : MonoBehaviour
     public void StartNewRun(float customTotalTime = -1f)
     {
         recordings.Clear();
-        remainingTime = (customTotalTime > 0f) ? customTotalTime : stageTotalTime;
+        currentRecorder = null;
+        currentRunElapsed = 0f;
         _sceneReloading = true;
         SceneManager.LoadScene(stageSceneName);
-    }
-
-    public void FinishStage()
-    {
-        float used = stageTotalTime - Mathf.Max(0, remainingTime);
-        int splits = recordings.Count + 1;
-        SaveBest(used, splits);
-
-        // 결과씬이 메뉴로 분류되어 있으면 OnSceneLoaded에서 자동 초기화됨
-        SceneManager.LoadScene("Results");
-    }
-
-    void SaveBest(float used, int splits)
-    {
-        string keyT = $"{stageSceneName}_bestTime";
-        string keyS = $"{stageSceneName}_bestSplits";
-        float bestT = PlayerPrefs.GetFloat(keyT, float.MaxValue);
-        int bestS = PlayerPrefs.GetInt(keyS, int.MaxValue);
-        if (used < bestT) PlayerPrefs.SetFloat(keyT, used);
-        if (splits < bestS) PlayerPrefs.SetInt(keyS, splits);
-        PlayerPrefs.Save();
     }
 
     public void RequestSplitAndRespawn()
@@ -124,6 +101,7 @@ public class RunManager : MonoBehaviour
     public void NotifyPlayerDeath()
     {
         if (_sceneReloading) return;
+        totalDeaths++;
         FinalizeCurrentRecording();
         ReloadStage();
     }
@@ -145,23 +123,16 @@ public class RunManager : MonoBehaviour
         SceneManager.LoadScene(stageSceneName);
     }
 
-    // === 핵심: 씬 로드 시 "스테이지"만 스폰/기록, "메뉴"는 초기화 ===
     void OnSceneLoaded(Scene s, LoadSceneMode mode)
     {
         if (!IsStageScene(s))
         {
-            // 메뉴/로비 씬에선 RunManager 상태 초기화만 하고 아무것도 스폰하지 않음
-            Vector3 spawnPos1 = Vector3.zero;
-            var spawn1 = GameObject.FindGameObjectWithTag("SpawnPoint");
-            if (spawn1) spawnPos1 = spawn1.transform.position;
-
-            var player1 = Instantiate(playerPrefab, spawnPos1, Quaternion.identity);
             ResetForMenu();
-
             return;
         }
 
-        // 여기부터는 스테이지 씬
+        stageSceneName = s.name;
+
         Vector3 spawnPos = Vector3.zero;
         var spawn = GameObject.FindGameObjectWithTag("SpawnPoint");
         if (spawn) spawnPos = spawn.transform.position;
@@ -171,12 +142,16 @@ public class RunManager : MonoBehaviour
             var go = Instantiate(ghostPrefab, spawnPos, Quaternion.identity);
             var rep = go.GetComponent<GhostReplayer>();
             rep.Play(rec);
-            var death = go.GetComponent<PlayerDeath>(); if (death) death.enabled = false;
+
+            var death = go.GetComponent<PlayerDeath>();
+            if (death) death.enabled = false;
         }
 
         var player = Instantiate(playerPrefab, spawnPos, Quaternion.identity);
         currentRecorder = player.GetComponent<InputRecorder>();
         currentRecorder.Begin(stageElapsed: 0f);
+
+        //currentRunElapsed = 0f;
 
         var cam = FindFirstObjectByType<CameraFollow2D>();
         if (cam) cam.target = player.transform;
@@ -186,12 +161,9 @@ public class RunManager : MonoBehaviour
 
     bool IsStageScene(Scene s)
     {
-        // 1) 메뉴 리스트에 포함되어 있으면 스테이지가 아님
         if (menuScenes.Contains(s.name)) return false;
-        // 2) 이름 접두사로 스테이지 판정
         if (!string.IsNullOrEmpty(stageNamePrefix) && s.name.StartsWith(stageNamePrefix))
             return true;
-        // 3) 그 외엔 현재 설정된 stageSceneName과 같을 때만 스테이지로 간주
         return s.name == stageSceneName;
     }
 }

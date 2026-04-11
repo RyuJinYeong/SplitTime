@@ -12,7 +12,7 @@ public class ResultsUI : MonoBehaviour
     void Start()
     {
         var rm = RunManager.Instance;
-        float used = rm.stageTotalTime - Mathf.Max(0, rm.remainingTime);
+        float used = rm.currentRunElapsed;
         int splits = rm.recordings.Count + 1;
         currentUsed.text = $"Time: {used:0.00}s";
         currentSplits.text = $"Splits: {splits}";
